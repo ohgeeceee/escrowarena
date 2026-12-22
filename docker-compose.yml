@@ -1,0 +1,21 @@
+# Postgres for local development. `npm run db:up` then `npm run db:setup`.
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: wager-arena-db
+    environment:
+      POSTGRES_USER: wager
+      POSTGRES_PASSWORD: wager
+      POSTGRES_DB: wager_arena
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wager -d wager_arena"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - wager_arena_pgdata:/var/lib/postgresql/data
+
+volumes:
+  wager_arena_pgdata:

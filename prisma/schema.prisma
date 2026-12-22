@@ -1,0 +1,635 @@
+// Wager Arena — database schema (PostgreSQL)
+//
+// Money is stored as BIGINT minor units (cents). Never floats.
+// The ledger is append-only double-entry: every LedgerTransaction's entries
+// sum to zero. Wallets hold cached balances for fast reads and are only
+// ever mutated through src/server/ledger.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum GameType {
+  RPS
+  COINFLIP
+  RPSLS
+  MORRA
+  GOLIATH
+  MIND_READ
+  BULLSEYE
+  SHELL_GAME
+  BOMB_WIRE
+  MYSTERY_BOX
+}
+
+enum MatchFormat {
+  BO1
+  BO3
+}
+
+enum TableState {
+  OPEN
+  MATCHED
+  IN_PROGRESS
+  SETTLING
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum EscrowState {
+  HELD
+  RELEASED
+  REFUNDED
+  FORFEITED
+}
+
+enum RoundState {
+  AWAITING_MOVES
+  REVEALED
+  TIMED_OUT
+  VOID
+}
+
+enum Move {
+  ROCK
+  PAPER
+  SCISSORS
+  HEADS
+  TAILS
+  LIZARD
+  SPOCK
+  NUM_1
+  NUM_2
+  NUM_3
+  NUM_4
+  NUM_5
+  NUM_6
+  LEFT
+  RIGHT
+  CUP_1
+  CUP_2
+  CUP_3
+  WIRE_RED
+  WIRE_BLUE
+  WIRE_GREEN
+  WIRE_YELLOW
+  BOX_A
+  BOX_B
+  BOX_C
+  BOX_D
+}
+
+/// Chart of accounts. Every posting targets exactly one of these.
+/// USER_AVAILABLE / USER_LOCKED postings must carry a userId.
+/// PLATFORM_* postings must not.
+enum AccountKind {
+  USER_AVAILABLE
+  USER_LOCKED
+  PLATFORM_RAKE
+  PLATFORM_TREASURY
+}
+
+enum TxType {
+  DEPOSIT
+  WITHDRAWAL
+  ESCROW_HOLD
+  REFUND
+  PAYOUT
+  RAKE
+  FORFEIT
+  ADJUSTMENT
+  REFERRAL_BONUS
+}
+
+enum ReferralRewardKind {
+  WELCOME_BONUS
+  DEPOSIT_MATCH
+  QUALIFICATION_BOUNTY
+  MATCH_COMMISSION
+  MILESTONE_BONUS
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum PaymentRequestType {
+  DEPOSIT
+  WITHDRAWAL
+}
+
+enum PaymentRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  WAITING_USER
+  RESOLVED
+}
+
+enum SupportSender {
+  USER
+  AGENT
+  ADMIN
+}
+
+enum KycStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum KycDocumentType {
+  PASSPORT
+  DRIVERS_LICENSE
+  NATIONAL_ID
+}
+
+model User {
+  id                     String    @id @default(uuid()) @db.Uuid
+  email                  String    @unique
+  displayName            String
+  passwordHash           String?
+  role                   UserRole  @default(USER)
+  bio                    String?
+  country                String?
+  avatarColor            String    @default("emerald")
+  avatarUrl              String?
+  twoFactorEnabled       Boolean   @default(false)
+  twoFactorSecret        String?
+  twoFactorPendingSecret String?
+  twoFactorEnabledAt     DateTime? @db.Timestamptz(3)
+  kycStatus              KycStatus @default(UNVERIFIED)
+  kycVerifiedAt          DateTime? @db.Timestamptz(3)
+  referralCode           String?   @unique
+  referredById           String?   @db.Uuid
+  referralQualifiedAt    DateTime? @db.Timestamptz(3)
+  createdAt              DateTime  @db.Timestamptz(3) @default(now())
+
+  wallet                  Wallet?
+  sessions                Session[]
+  hostedTables            Table[]                  @relation("TableHost")
+  joinedTables            Table[]                  @relation("TableOpponent")
+  ledgerEntries           LedgerEntry[]
+  wonMatches              Match[]                  @relation("MatchWinner")
+  paymentRequests         PaymentRequest[]         @relation("PaymentRequester")
+  reviewedPayments        PaymentRequest[]         @relation("PaymentReviewer")
+  chatMessages            ChatMessage[]            @relation("ChatAuthor")
+  referredBy              User?                    @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals               User[]                   @relation("UserReferrals")
+  referralRewardsReceived ReferralReward[]         @relation("ReferralRewardRecipient")
+  referralRewardsFrom     ReferralReward[]         @relation("ReferralRewardSource")
+  referralMilestones      ReferralMilestoneClaim[]
+  supportTickets          SupportTicket[]
+  passwordResetTokens     PasswordResetToken[]
+  twoFactorBackupCodes    TwoFactorBackupCode[]
+  twoFactorChallenges     TwoFactorChallenge[]
+  kycSubmissions          KycSubmission[]          @relation("KycSubmitter")
+  reviewedKycSubmissions  KycSubmission[]          @relation("KycReviewer")
+  vipRakebackClaims       VipRakebackClaim[]
+  promoClaims             PromoClaim[]
+
+  @@index([referredById, referralQualifiedAt])
+  @@index([kycStatus])
+  @@map("User")
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  tokenHash String   @unique
+  userId    String   @db.Uuid
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @db.Timestamptz(3) @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("Session")
+}
+
+model PaymentMethodConfig {
+  id            String   @id @default(uuid()) @db.Uuid
+  code          String   @unique
+  label         String
+  accountHandle String
+  instructions  String
+  enabled       Boolean  @default(true)
+  minCents      BigInt   @default(500)
+  maxCents      BigInt   @default(500000)
+  sortOrder     Int      @default(0)
+  updatedAt     DateTime @db.Timestamptz(3) @updatedAt
+
+  @@index([enabled, sortOrder])
+  @@map("PaymentMethodConfig")
+}
+
+model PaymentRequest {
+  id                  String               @id @default(uuid()) @db.Uuid
+  userId              String               @db.Uuid
+  type                PaymentRequestType
+  status              PaymentRequestStatus @default(PENDING)
+  amountCents         BigInt
+  method              String
+  reference           String
+  userNote            String?
+  adminNote           String?
+  payoutReference     String?
+  ledgerTransactionId String?              @db.Uuid
+  refundTransactionId String?              @db.Uuid
+  reviewedById        String?              @db.Uuid
+  reviewedAt          DateTime?            @db.Timestamptz(3)
+  createdAt           DateTime             @db.Timestamptz(3) @default(now())
+  updatedAt           DateTime             @db.Timestamptz(3) @updatedAt
+
+  user       User  @relation("PaymentRequester", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("PaymentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status, type, createdAt])
+  @@map("PaymentRequest")
+}
+
+model Wallet {
+  id           String @id @default(uuid()) @db.Uuid
+  userId       String @unique @db.Uuid
+  currency     String @default("USD")
+  balanceCents BigInt @default(10000)
+  lockedCents  BigInt @default(0)
+  version      Int    @default(0)
+
+  user    User          @relation(fields: [userId], references: [id])
+  entries LedgerEntry[]
+
+  @@map("Wallet")
+}
+
+model LedgerTransaction {
+  id             String   @id @default(uuid()) @db.Uuid
+  type           TxType
+  idempotencyKey String   @unique
+  tableId        String?  @db.Uuid
+  matchId        String?  @db.Uuid
+  metadata       Json?
+  createdAt      DateTime @db.Timestamptz(3) @default(now())
+
+  entries LedgerEntry[]
+
+  @@index([tableId])
+  @@index([createdAt])
+  @@map("LedgerTransaction")
+}
+
+model LedgerEntry {
+  id                String      @id @default(uuid()) @db.Uuid
+  transactionId     String      @db.Uuid
+  account           AccountKind
+  walletId          String?     @db.Uuid
+  userId            String?     @db.Uuid
+  amountCents       BigInt
+  balanceAfterCents BigInt?
+  createdAt         DateTime @db.Timestamptz(3)    @default(now())
+
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id])
+  wallet      Wallet?            @relation(fields: [walletId], references: [id])
+  user        User?              @relation(fields: [userId], references: [id])
+
+  @@index([walletId, createdAt])
+  @@index([transactionId])
+  @@index([account, userId])
+  @@map("LedgerEntry")
+}
+
+model Table {
+  id           String     @id @default(uuid()) @db.Uuid
+  hostId       String     @db.Uuid
+  opponentId   String?    @db.Uuid
+  gameType     GameType
+  format       MatchFormat
+  wagerCents   BigInt
+  state        TableState @default(OPEN)
+  version      Int        @default(0)
+
+  // Provably fair: only the hash is public until the match settles.
+  serverSeed         String
+  serverSeedHash     String
+  clientSeedHost     String?
+  clientSeedOpponent String?
+
+  expiresAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @db.Timestamptz(3)  @default(now())
+  updatedAt DateTime @db.Timestamptz(3)  @updatedAt
+
+  host     User         @relation("TableHost", fields: [hostId], references: [id])
+  opponent User?        @relation("TableOpponent", fields: [opponentId], references: [id])
+  match        Match?
+  escrows      Escrow[]
+  events       TableEvent[]
+  chatMessages ChatMessage[]
+
+  @@index([state, gameType, wagerCents, format])
+  @@index([hostId, state])
+  @@index([state, expiresAt])
+  @@map("Table")
+}
+
+model Escrow {
+  id          String      @id @default(uuid()) @db.Uuid
+  tableId     String      @db.Uuid
+  userId      String      @db.Uuid
+  amountCents BigInt
+  state       EscrowState @default(HELD)
+  createdAt   DateTime @db.Timestamptz(3)    @default(now())
+  releasedAt  DateTime? @db.Timestamptz(3)
+
+  table Table @relation(fields: [tableId], references: [id])
+
+  @@unique([tableId, userId])
+  @@index([userId, state])
+  @@map("Escrow")
+}
+
+model Match {
+  id            String    @id @default(uuid()) @db.Uuid
+  tableId       String    @unique @db.Uuid
+  bestOf        Int
+  hostScore     Int       @default(0)
+  opponentScore Int       @default(0)
+  potCents      BigInt
+  rakeCents     BigInt    @default(0)
+  winnerId      String?   @db.Uuid
+  startedAt     DateTime @db.Timestamptz(3)  @default(now())
+  settledAt     DateTime? @db.Timestamptz(3)
+  /// Set instead of settledAt when the match is voided and both stakes refunded.
+  voidedAt      DateTime? @db.Timestamptz(3)
+  /// "SCORE" | "FORFEIT" | "VOID" once terminal; checked by a DB constraint.
+  endReason     String?
+
+  table  Table   @relation(fields: [tableId], references: [id])
+  winner User?   @relation("MatchWinner", fields: [winnerId], references: [id])
+  rounds Round[]
+
+  @@index([settledAt])
+  @@map("Match")
+}
+
+model Round {
+  id          String     @id @default(uuid()) @db.Uuid
+  matchId     String     @db.Uuid
+  roundNumber Int
+  state       RoundState @default(AWAITING_MOVES)
+  deadlineAt  DateTime @db.Timestamptz(3)
+
+  hostMoveHash        String?
+  hostNonce           String?
+  hostMove            Move?
+  hostSubmittedAt     DateTime? @db.Timestamptz(3)
+  opponentMoveHash    String?
+  opponentNonce       String?
+  opponentMove        Move?
+  opponentSubmittedAt DateTime? @db.Timestamptz(3)
+
+  winnerId   String?   @db.Uuid
+  revealedAt DateTime? @db.Timestamptz(3)
+
+  match Match @relation(fields: [matchId], references: [id])
+
+  @@unique([matchId, roundNumber])
+  @@index([state, deadlineAt])
+  @@map("Round")
+}
+
+model TableEvent {
+  id        BigInt   @id @default(autoincrement())
+  tableId   String   @db.Uuid
+  type      String
+  actorId   String?  @db.Uuid
+  payload   Json?
+  createdAt DateTime @db.Timestamptz(3) @default(now())
+
+  table Table @relation(fields: [tableId], references: [id])
+
+  @@index([tableId, id])
+  @@map("TableEvent")
+}
+
+model ChatMessage {
+  id        BigInt    @id @default(autoincrement())
+  roomKey   String
+  tableId   String?   @db.Uuid
+  userId    String    @db.Uuid
+  body      String
+  deletedAt DateTime? @db.Timestamptz(3)
+  deletedBy String?   @db.Uuid
+  createdAt DateTime  @db.Timestamptz(3) @default(now())
+
+  user  User   @relation("ChatAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  table Table? @relation(fields: [tableId], references: [id], onDelete: Cascade)
+
+  @@index([roomKey, id])
+  @@index([userId, createdAt])
+  @@index([tableId, id])
+  @@map("ChatMessage")
+}
+
+model ReferralReward {
+  id                  String             @id @default(uuid()) @db.Uuid
+  recipientId         String             @db.Uuid
+  sourceUserId        String?            @db.Uuid
+  kind                ReferralRewardKind
+  amountCents         BigInt
+  matchId             String?            @db.Uuid
+  paymentRequestId    String?            @db.Uuid
+  milestoneKey        String?
+  ledgerTransactionId String             @unique @db.Uuid
+  description         String
+  createdAt           DateTime           @db.Timestamptz(3) @default(now())
+
+  recipient  User  @relation("ReferralRewardRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  sourceUser User? @relation("ReferralRewardSource", fields: [sourceUserId], references: [id], onDelete: SetNull)
+
+  @@index([recipientId, createdAt])
+  @@index([sourceUserId, kind])
+  @@index([kind, createdAt])
+  @@map("ReferralReward")
+}
+
+model ReferralMilestoneClaim {
+  id                    String   @id @default(uuid()) @db.Uuid
+  userId                String   @db.Uuid
+  milestoneKey          String
+  qualifiedCountAtClaim Int
+  amountCents           BigInt
+  ledgerTransactionId   String   @unique @db.Uuid
+  claimedAt             DateTime @db.Timestamptz(3) @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, milestoneKey])
+  @@index([userId, claimedAt])
+  @@map("ReferralMilestoneClaim")
+}
+
+model SupportTicket {
+  id         String              @id @default(uuid()) @db.Uuid
+  userId     String?             @db.Uuid
+  guestEmail String?
+  guestName  String?
+  subject    String
+  category   String              @default("GENERAL")
+  status     SupportTicketStatus @default(OPEN)
+  escalated  Boolean             @default(false)
+  createdAt  DateTime            @db.Timestamptz(3) @default(now())
+  updatedAt  DateTime            @db.Timestamptz(3) @updatedAt
+
+  user     User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  messages SupportMessage[]
+
+  @@index([userId, updatedAt])
+  @@index([status, escalated, updatedAt])
+  @@map("SupportTicket")
+}
+
+model SupportMessage {
+  id         String        @id @default(uuid()) @db.Uuid
+  ticketId   String        @db.Uuid
+  sender     SupportSender
+  authorId   String?       @db.Uuid
+  authorName String
+  body       String
+  createdAt  DateTime      @db.Timestamptz(3) @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("SupportMessage")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz(3)
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @db.Timestamptz(3) @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("PasswordResetToken")
+}
+
+model TwoFactorBackupCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  codeHash  String
+  usedAt    DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @db.Timestamptz(3) @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@map("TwoFactorBackupCode")
+}
+
+model TwoFactorChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime  @db.Timestamptz(3) @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("TwoFactorChallenge")
+}
+
+model KycSubmission {
+  id                  String          @id @default(uuid()) @db.Uuid
+  userId              String          @db.Uuid
+  status              KycStatus       @default(PENDING)
+  fullLegalName       String
+  dateOfBirth         String
+  country             String
+  documentType        KycDocumentType
+  documentNumberLast4 String
+  documentFrontData   String
+  documentBackData    String?
+  selfieData          String?
+  userNote            String?
+  adminNote           String?
+  reviewedById        String?         @db.Uuid
+  reviewedAt          DateTime?       @db.Timestamptz(3)
+  createdAt           DateTime        @db.Timestamptz(3) @default(now())
+  updatedAt           DateTime        @db.Timestamptz(3) @updatedAt
+
+  user       User  @relation("KycSubmitter", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("KycReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("KycSubmission")
+}
+
+model VipRakebackClaim {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @db.Uuid
+  tier                String
+  wageredBasisCents   BigInt
+  claimedCents        BigInt
+  ledgerTransactionId String?  @db.Uuid
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("VipRakebackClaim")
+}
+
+model PromoCode {
+  id          String    @id @default(uuid()) @db.Uuid
+  code        String    @unique
+  amountCents BigInt
+  maxClaims   Int       @default(25)
+  claimsCount Int       @default(0)
+  active      Boolean   @default(true)
+  expiresAt   DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  claims PromoClaim[]
+
+  @@index([active, expiresAt])
+  @@map("PromoCode")
+}
+
+model PromoClaim {
+  id                  String   @id @default(uuid()) @db.Uuid
+  promoCodeId         String   @db.Uuid
+  userId              String   @db.Uuid
+  amountCents         BigInt
+  ledgerTransactionId String?  @db.Uuid
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  promoCode PromoCode @relation(fields: [promoCodeId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([promoCodeId, userId])
+  @@index([userId, createdAt])
+  @@map("PromoClaim")
+}

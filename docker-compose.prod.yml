@@ -1,0 +1,57 @@
+# Full-stack production compose (useful for local prod verification or any VPS)
+# Usage:
+#   cp .env.example .env.prod   # fill in strong passwords & secrets
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wager}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-strong-db-password}
+      POSTGRES_DB: ${POSTGRES_DB:-wager_arena}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wager} -d ${POSTGRES_DB:-wager_arena}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - wager_arena_prod_pgdata:/var/lib/postgresql/data
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-wager}:${POSTGRES_PASSWORD:-change-me-strong-db-password}@db:5432/${POSTGRES_DB:-wager_arena}?schema=public"
+      PLATFORM_RAKE_BPS: ${PLATFORM_RAKE_BPS:-500}
+      WAGER_MIN_CENTS: ${WAGER_MIN_CENTS:-100}
+      WAGER_MAX_CENTS: ${WAGER_MAX_CENTS:-5000000}
+      TABLE_TTL_SECONDS: ${TABLE_TTL_SECONDS:-300}
+      MOVE_WINDOW_SECONDS: ${MOVE_WINDOW_SECONDS:-30}
+      REVEAL_WINDOW_SECONDS: ${REVEAL_WINDOW_SECONDS:-30}
+      JOBS_ENABLED: ${JOBS_ENABLED:-1}
+      AUTH_ENCRYPTION_KEY: ${AUTH_ENCRYPTION_KEY:-}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Admin}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-0}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+
+volumes:
+  wager_arena_prod_pgdata:

@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+.env
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+src/generated/
+.tmp/
+.data/
+
+# local build info
+*.tsbuildinfo

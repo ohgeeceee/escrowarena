@@ -1,0 +1,17 @@
+node_modules
+.next
+.git
+.data
+.tmp
+coverage
+dist
+build
+out
+tests
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
