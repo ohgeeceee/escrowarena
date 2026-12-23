@@ -15,6 +15,13 @@ ENV_FILE="${ENV_FILE:-$APP_DIR/.env}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/wager-arena}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
 OFFSITE_RSYNC_TARGET="${OFFSITE_RSYNC_TARGET:-}"   # e.g. user@backup-host:/backups/escrowarena/
+RSYNC_SSH="${RSYNC_SSH:-}"   # e.g. ssh -i /root/.ssh/id_ed25519_wager_backup -o BatchMode=yes
+CONFIG_FILE="${CONFIG_FILE:-/etc/wager-arena/backup.env}"
+# Optional config file (keeps secrets/targets out of the repo)
+if [ -f "$CONFIG_FILE" ]; then
+  # shellcheck disable=SC1090
+  . "$CONFIG_FILE"
+fi
 
 umask 077
 mkdir -p "$BACKUP_DIR"
@@ -54,7 +61,11 @@ find "$BACKUP_DIR" -type f -name 'wager_arena_*.dump' -mtime +"$KEEP_DAYS" -prin
 # optional offsite copy (configure SSH key + target)
 if [ -n "$OFFSITE_RSYNC_TARGET" ]; then
   echo "[backup] rsync offsite -> $OFFSITE_RSYNC_TARGET"
-  rsync -az --chmod=600 "$out" "$OFFSITE_RSYNC_TARGET"
+  if [ -n "$RSYNC_SSH" ]; then
+    rsync -az --chmod=600 -e "$RSYNC_SSH" "$out" "$OFFSITE_RSYNC_TARGET"
+  else
+    rsync -az --chmod=600 "$out" "$OFFSITE_RSYNC_TARGET"
+  fi
 fi
 
 echo "[backup] done"

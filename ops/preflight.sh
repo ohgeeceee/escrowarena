@@ -17,6 +17,11 @@ echo "host=$(hostname -s) time=$(date -u +%FT%TZ)"
 for svc in wager-arena wager-arena-bot caddy postgresql@16-main fail2ban; do
   if systemctl is-active --quiet "$svc"; then ok "service active: $svc"; else bad "service not active: $svc"; fi
 done
+# staging is optional but should be healthy if present
+if systemctl list-unit-files | grep -q '^wager-arena-staging.service'; then
+  if systemctl is-active --quiet wager-arena-staging; then ok "service active: wager-arena-staging (optional)"; else warn "service not active: wager-arena-staging (optional)"; fi
+  if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then ok "staging health endpoint OK"; else warn "staging health endpoint FAILED"; fi
+fi
 
 # health
 if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then ok "local health endpoint OK"; else bad "local health endpoint FAILED"; fi

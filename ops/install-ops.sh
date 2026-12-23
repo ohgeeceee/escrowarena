@@ -5,6 +5,9 @@ APP_DIR="${APP_DIR:-/opt/wager-arena}"
 
 install -m 750 -o root -g root "$APP_DIR/ops/backup-db.sh" /usr/local/sbin/wager-arena-backup
 install -m 750 -o root -g root "$APP_DIR/ops/health-monitor.sh" /usr/local/sbin/wager-arena-healthcheck
+install -m 750 -o root -g root "$APP_DIR/ops/preflight.sh" /usr/local/sbin/wager-arena-preflight
+install -m 750 -o root -g root "$APP_DIR/ops/smoke-check.sh" /usr/local/sbin/wager-arena-smoke
+install -m 750 -o root -g root "$APP_DIR/ops/status.sh" /usr/local/sbin/wager-arena-status
 
 cat > /etc/cron.d/wager-arena-backup <<'CRON'
 SHELL=/bin/bash

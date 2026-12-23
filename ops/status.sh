@@ -27,3 +27,4 @@ echo
 echo "-- git --"
 git -C "$APP_DIR" --no-pager log --oneline -1 2>/dev/null || true
 git -C "$APP_DIR" status --short 2>/dev/null || true
+git -C "$APP_DIR" remote -v 2>/dev/null || true

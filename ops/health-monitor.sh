@@ -9,6 +9,11 @@ LOG_FILE="${LOG_FILE:-/var/log/wager-arena-health.log}"
 LOCAL_URL="${LOCAL_URL:-http://127.0.0.1:3000/api/health}"
 PUBLIC_URL="${PUBLIC_URL:-https://escrowarena.com/api/health}"
 ALERT_WEBHOOK_URL="${ALERT_WEBHOOK_URL:-}"
+CONFIG_FILE="${CONFIG_FILE:-/etc/wager-arena/monitor.env}"
+if [ -f "$CONFIG_FILE" ]; then
+  # shellcheck disable=SC1090
+  . "$CONFIG_FILE"
+fi
 
 ts() { date -u +%FT%TZ; }
 log() { echo "$(ts) $*" >> "$LOG_FILE"; }

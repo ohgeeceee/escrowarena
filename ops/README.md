@@ -17,9 +17,21 @@ All scripts are safe-by-default where possible. Read each script before running.
 - `logs.sh [app|bot|caddy|postgres] [lines]` — journalctl helper.
 
 ## Install/copy
-Scripts are tracked in git. The backup/health cron copies are installed to `/usr/local/sbin/`.
-To refresh installed copies after pulling:
+Scripts are tracked in git. Cron uses installed copies in `/usr/local/sbin/`.
+Refresh/install all ops + cron/logrotate:
 ```bash
-sudo install -m 750 -o root -g root /opt/wager-arena/ops/backup-db.sh /usr/local/sbin/wager-arena-backup
-sudo install -m 750 -o root -g root /opt/wager-arena/ops/health-monitor.sh /usr/local/sbin/wager-arena-healthcheck
+sudo /opt/wager-arena/ops/install-ops.sh
 ```
+
+## Config (not in git)
+- `/etc/wager-arena/backup.env` — `OFFSITE_RSYNC_TARGET`, optional `RSYNC_SSH`, `KEEP_DAYS`.
+- `/etc/wager-arena/monitor.env` — optional `ALERT_WEBHOOK_URL` (Discord/Slack webhook), health URLs.
+
+## Restore drill (verified pattern)
+Use a scratch DB first (never prod):
+```bash
+sudo -u postgres createdb -O wager wager_arena_restore_drill
+pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$PG_DUMP_URL_RESTORE_DRILL" /var/backups/wager-arena/<dump>
+# verify counts, then drop drill DB
+```
+The production restore script is `ops/restore-db.sh` (requires `CONFIRM_RESTORE=YES`).
